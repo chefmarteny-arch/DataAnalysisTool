@@ -7,8 +7,16 @@ import { z } from "zod";
 export const inventoryItems = pgTable("inventory_items", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull().unique(),
+  category: text("category").notNull(),
   quantity: real("quantity").notNull().default(0),
   unit: text("unit").notNull(),
+  cost: real("cost").notNull().default(0),
+  onHand: real("on_hand").notNull().default(0),
+  sold: real("sold").notNull().default(0),
+  reorderPoint: real("reorder_point").notNull().default(0),
+  parLevel: real("par_level").notNull().default(0),
+  pricingUnit: text("pricing_unit").notNull().default("each"),
+  pricePerUnit: real("price_per_unit").notNull().default(0),
   shelfLifeDays: integer("shelf_life_days").notNull(),
   acquired: timestamp("acquired").notNull().defaultNow(),
 });
