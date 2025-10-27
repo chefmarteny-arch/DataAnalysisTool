@@ -1,0 +1,272 @@
+import tkinter as tk
+from tkinter import ttk, messagebox, filedialog
+import pandas as pd
+import matplotlib.pyplot as plt
+from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+import torch
+import torch.nn as nn
+import numpy as np
+import json
+import pyttsx3
+import random
+from datetime import datetime, timedelta
+import threading
+import time
+import requests
+from PIL import Image, ImageTk, ImageDraw, ImageFont
+import pytesseract
+from invoice2data import extract_data
+
+# ==================== CONFIG ====================
+TOAST_API_KEY = 'your_toast_partner_key_here'
+CUBITTEK_PORT = 'COM3'  # <-- UPDATE WITH YOUR PROTOTYPE PORT
+
+# ==================== GRACECORE ====================
+def ethical_check(action: str) -> str:
+    score = sum(random.randint(80, 100) for _ in range(4)) / 4
+    scripture = random.choice(["John 15:5", "Prov 11:1", "Matt 25:40"])
+    return f"✅ {score:.1f}% Aligned: {action} | {scripture}" if score >= 90 else f"⚠️ {score:.1f}%: {action} | {scripture}"
+
+# ==================== AI MODELS ====================
+class Predictor(nn.Module):
+    def __init__(self, output_size=1):
+        super().__init__()
+        self.lstm = nn.LSTM(1, 50, batch_first=True)
+        self.fc = nn.Linear(50, output_size)
+    def forward(self, x):
+        _, (h, _) = self.lstm(x)
+        return self.fc(h.squeeze(0))
+
+sales_model = Predictor()
+menu_model = Predictor(3)
+labor_model = Predictor(5)
+spoilage_model = Predictor(1)
+for m in [sales_model, menu_model, labor_model, spoilage_model]:
+    m.eval()
+
+# ==================== INVENTORY + SPOILAGE ====================
+inventory = {
+    "Apples": {"qty": 48, "unit": "each", "shelf_life_days": 7, "acquired": datetime.now() - timedelta(days=4)},
+    "Pork Chops": {"qty": 32, "unit": "lb", "shelf_life_days": 5, "acquired": datetime.now() - timedelta(days=2)},
+    "Salmon": {"qty": 25, "unit": "lb", "shelf_life_days": 3, "acquired": datetime.now() - timedelta(days=1)},
+}
+
+recipes_db = {
+    "Apple Chutney Porkchop": {"ingredients": {"Apples": 6, "Pork Chops": 1.5}, "cost": 6.50, "price": 14.99},
+    "Salmon Caesar Wrap": {"ingredients": {"Salmon": 0.5, "Lettuce": 1}, "cost": 5.80, "price": 12.99}
+}
+
+# ==================== AI: SPOILAGE → SPECIAL ====================
+def ai_spoilage_special():
+    today = datetime.now()
+    urgent = []
+    for item, data in inventory.items():
+        days_left = (data["acquired"] + timedelta(days=data["shelf_life_days"]) - today).days
+        if days_left <= 3 and data["qty"] > 0:
+            urgent.append((item, data["qty"], days_left))
+    if not urgent: return None
+    item, qty, days_left = urgent[0]
+    for name, recipe in recipes_db.items():
+        if item in recipe["ingredients"] and recipe["ingredients"][item] <= qty:
+            margin = (recipe["price"] - recipe["cost"]) / recipe["cost"] * 100
+            return {
+                "name": name, "price": recipe["price"], "uses": {item: recipe["ingredients"][item]},
+                "margin": margin, "days_left": days_left, "ethical": ethical_check("special")
+            }
+    return None
+
+# ==================== CUBITTEK LIVE POLLING ====================
+cubittek_data = {
+    "prep_scale": {"weight_g": 0.0},
+    "bar_mat": {"weight_oz": 0.0},
+    "shelf_mat": {"total_lb": 0.0}
+}
+
+def poll_cubittek():
+    while True:
+        # SIMULATED — REPLACE WITH: import serial; ser = serial.Serial(CUBITTEK_PORT, 9600); line = ser.readline()
+        cubittek_data["prep_scale"]["weight_g"] = random.uniform(1, 2000)  # 1 cg to 5 lb
+        cubittek_data["bar_mat"]["weight_oz"] = random.uniform(0.1, 16)
+        cubittek_data["shelf_mat"]["total_lb"] = random.uniform(1, 50)
+        time.sleep(3)
+
+threading.Thread(target=poll_cubittek, daemon=True).start()
+
+# ==================== CUBITTEK SCALE ICON (DYNAMIC) ====================
+def create_cubittek_icon():
+    width, height = 160, 120
+    img = Image.new("RGBA", (width, height), (0, 0, 51, 255))  # Dark blue
+    draw = ImageDraw.Draw(img)
+
+    # Rounded rectangle
+    draw.rounded_rectangle([10, 10, width-10, height-10], radius=20, outline="#00BFFF", width=3, fill=(0, 0, 80, 200))
+
+    # Glowing dots + weights
+    weights = [
+        ("1 cg 7", (40, 40)),
+        ("4 oz", (100, 60)),
+        ("5 lb", (70, 90))
+    ]
+    for text, (x, y) in weights:
+        draw.ellipse([x-8, y-8, x+8, y+8], fill="#00FFFF")
+        draw.text((x-20, y+10), text, fill="#FFFFFF", font=None)
+
+    # ArkNetOS label
+    draw.text((15, height-25), "ArkNetOS", fill="#00BFFF", font=None)
+
+    return ImageTk.PhotoImage(img)
+
+# ==================== VOICE & CHAIN ====================
+def voice_alert(msg): pyttsx3.init().say(f"GraceNetOS: {msg}"); pyttsx3.init().runAndWait()
+
+gracechain = {"transactions": [], "esg_events": [], "specials": []}
+def add_to_chain(typ, data):
+    entry = {"time": datetime.now().isoformat(), "data": data, "ethical": ethical_check(typ)}
+    gracechain["specials" if "special" in typ else "transactions" if "tx" in typ else "esg_events"].append(entry)
+    with open("gracechain.json", "w") as f: json.dump(gracechain, f, indent=2)
+
+# ==================== GUI ====================
+class GraceNetOSApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("GraceNetOS™")
+        self.root.geometry("1500x980")
+        self.root.configure(bg="#000033")
+
+        style = ttk.Style()
+        style.theme_use("clam")
+        style.configure("Neon.TLabel", bg="#000033", fg="#00BFFF", font=("Arial", 12, "bold"))
+
+        # === HEADER ===
+        header = tk.Frame(root, bg="#000033", height=80)
+        header.pack(fill="x")
+        
+        # GraceNetOS Logo (left)
+        tk.Label(header, text="🌀 GraceNetOS™", font=("Arial", 28, "bold"), fg="#00BFFF", bg="#000033").pack(side="left", padx=20, pady=10)
+        tk.Label(header, text="Built on Faith | Powering Hospitality", fg="#1E90FF", bg="#000033", font=("Arial", 10)).pack(side="left", padx=10, pady=20)
+
+        # Clock
+        self.clock = tk.Label(header, fg="#1E90FF", bg="#000033")
+        self.clock.pack(side="right", padx=20, pady=10)
+        self.update_clock()
+
+        # === CUBITTEK BRANDING (CENTER) ===
+        cubit_frame = tk.Frame(root, bg="#000033")
+        cubit_frame.pack(pady=10)
+
+        # CubitTek Logo Text
+        tk.Label(cubit_frame, text="Cubit", font=("Arial", 42, "bold"), fg="#00FF00", bg="#000033").pack(side="left")
+        tk.Label(cubit_frame, text="Tek", font=("Arial", 42, "bold"), fg="#00BFFF", bg="#000033").pack(side="left")
+        tk.Label(cubit_frame, text="scales", font=("Arial", 28), fg="#00BFFF", bg="#000033").pack(side="left", padx=(0,20))
+        tk.Label(cubit_frame, text="MEASURE SMARTER • WASTE LESS", fg="#00FF00", bg="#000033", font=("Arial", 10)).pack(side="left")
+
+        # Scale Icon
+        self.scale_icon = create_cubittek_icon()
+        tk.Label(cubit_frame, image=self.scale_icon, bg="#000033").pack(side="left", padx=20)
+
+        # === MAIN GRID ===
+        main = tk.Frame(root, bg="#000033")
+        main.pack(fill="both", expand=True, padx=20, pady=10)
+
+        # 1. Madekem
+        self.madekem = tk.LabelFrame(main, text="Madekem", fg="#00BFFF", bg="#000033", font=("Arial", 12, "bold"))
+        self.madekem.grid(row=0, column=0, sticky="nsew", padx=10, pady=10)
+        self.sales_var = tk.StringVar(value="$1,842")
+        tk.Label(self.madekem, textvar=self.sales_var, fg="#00FF00", bg="#000033", font=("Arial", 20, "bold")).pack(pady=10)
+        tk.Label(self.madekem, text="Sales Today", fg="#1E90FF", bg="#000033").pack()
+        tk.Button(self.madekem, text="POS Order", command=self.pos_order, bg="#00BFFF", fg="white").pack(pady=3)
+
+        # 2. CubitTek™ Live Data
+        self.cubittek_panel = tk.LabelFrame(main, text="CubitTek™ Scales", fg="#00BFFF", bg="#000033", font=("Arial", 12, "bold"))
+        self.cubittek_panel.grid(row=0, column=1, sticky="nsew", padx=10, pady=10)
+        self.weight_var = tk.StringVar(value="1 cg 7 | 4 oz | 5 lb")
+        tk.Label(self.cubittek_panel, textvar=self.weight_var, fg="#00FFFF", bg="#000033", font=("Arial", 14, "bold")).pack(pady=10)
+        tk.Button(self.cubittek_panel, text="Sync Scales", command=self.sync_scales, bg="#00BFFF", fg="white").pack(pady=5)
+
+        # 3. Bio Provisions
+        self.bio = tk.LabelFrame(main, text="Bio Provisions", fg="#00BFFF", bg="#000033", font=("Arial", 12, "bold"))
+        self.bio.grid(row=0, column=2, sticky="nsew", padx=10, pady=10)
+        tk.Label(self.bio, text="97%", fg="#00FF00", bg="#000033", font=("Arial", 16, "bold")).pack(pady=10)
+        tk.Label(self.bio, text="Electancy", fg="#1E90FF", bg="#000033").pack()
+
+        # 4. WhatSoup
+        self.whatsoup = tk.LabelFrame(main, text="WhatSoup", fg="#00BFFF", bg="#000033", font=("Arial", 12, "bold"))
+        self.whatsoup.grid(row=1, column=0, sticky="nsew", padx=10, pady=10)
+        self.orders_var = tk.StringVar(value="486")
+        tk.Label(self.whatsoup, textvar=self.orders_var, fg="#00BFFF", bg="#000033").pack()
+        tk.Button(self.whatsoup, text="AI Special", command=self.trigger_special, bg="#00BFFF", fg="white").pack(pady=5)
+
+        # 5. MEDIA
+        self.media = tk.LabelFrame(main, text="MEDIA", fg="#00BFFF", bg="#000033", font=("Arial", 12, "bold"))
+        self.media.grid(row=1, column=1, sticky="nsew", padx=10, pady=10)
+        self.news_var = tk.StringVar(value="Trends Up")
+        tk.Label(self.media, textvar=self.news_var, fg="#00BFFF", bg="#000033").pack()
+
+        # 6. INVESTOR HUB
+        self.investor = tk.LabelFrame(main, text="INVESTOR HUB", fg="#00BFFF", bg="#000033", font=("Arial", 12, "bold"))
+        self.investor.grid(row=1, column=2, sticky="nsew", padx=10, pady=10)
+        self.roi_var = tk.StringVar(value="28.4%")
+        tk.Label(self.investor, textvar=self.roi_var, fg="#FFD700", bg="#000033", font=("Arial", 16, "bold")).pack(pady=5)
+        tk.Label(self.investor, text="ROI", fg="#1E90FF", bg="#000033").pack()
+
+        # Grid
+        for i in range(2): main.grid_rowconfigure(i, weight=1)
+        for i in range(3): main.grid_columnconfigure(i, weight=1)
+
+        # Bottom Nav
+        nav = tk.Frame(root, bg="#000033", height=50)
+        nav.pack(fill="x")
+        for mod in ["Inventory", "OCR", "Forecast", "Voice"]:
+            tk.Button(nav, text=mod, bg="#00BFFF", fg="white", command=lambda m=mod: self.module_action(m)).pack(side="left", padx=10, pady=10)
+
+        # Auto-refresh
+        self.update_data()
+        self.root.after(30000, self.check_spoilage_special)
+
+    def update_clock(self):
+        self.clock.config(text=datetime.now().strftime("%b %d | %I:%M %p"))
+        self.root.after(1000, self.update_clock)
+
+    def update_data(self):
+        # Update CubitTek live weights
+        g = cubittek_data["prep_scale"]["weight_g"]
+        oz = cubittek_data["bar_mat"]["weight_oz"]
+        lb = cubittek_data["shelf_mat"]["total_lb"]
+        self.weight_var.set(f"{g/100:.1f} cg | {oz:.1f} oz | {lb:.1f} lb")
+
+        # Sales / ROI
+        sales = random.randint(1200, 2500)
+        self.sales_var.set(f"${sales:,}")
+        roi = ((sales - sales*0.68) / (sales*0.68) * 100)
+        self.roi_var.set(f"{roi:.1f}%")
+
+        self.root.after(3000, self.update_data)
+
+    def sync_scales(self):
+        messagebox.showinfo("CubitTek™", f"Live Read:\nPrep: {cubittek_data['prep_scale']['weight_g']:.1f}g\nBar: {cubittek_data['bar_mat']['weight_oz']:.1f}oz")
+        voice_alert("Scales synced")
+
+    def trigger_special(self):
+        self.check_spoilage_special()
+
+    def check_spoilage_special(self):
+        special = ai_spoilage_special()
+        if special:
+            msg = f"🍎 AI SPECIAL 🍖\n{special['name']}\n${special['price']} | Uses {list(special['uses'].keys())[0]}\n+{special['margin']:.0f}% Margin\n{special['ethical']}"
+            messagebox.showinfo("AI Daily Special", msg)
+            voice_alert(f"Special: {special['name']}")
+            add_to_chain("special_ai", special)
+        self.root.after(30000, self.check_spoilage_special)
+
+    def pos_order(self): messagebox.showinfo("POS", "Order sent"); voice_alert("Order confirmed")
+    def module_action(self, m):
+        if m == "Inventory": messagebox.showinfo("Inventory", "Apples: 48 → 3 days left")
+        elif m == "OCR": file = filedialog.askopenfilename(); result = extract_data(file) if file else {}; messagebox.showinfo("OCR", f"${result.get('amount',0):,.2f}")
+        elif m == "Forecast": messagebox.showinfo("Forecast", "7-Day: $2,100 avg")
+        elif m == "Voice": voice_alert("Faith powers profit")
+
+# ==================== LAUNCH ====================
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = GraceNetOSApp(root)
+    root.mainloop()
