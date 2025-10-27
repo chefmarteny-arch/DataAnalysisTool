@@ -4,7 +4,7 @@ import { useLocation } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Activity, Scale, Leaf, UtensilsCrossed, Newspaper, TrendingUp, Zap } from "lucide-react";
+import { Activity, Scale, Leaf, UtensilsCrossed, Newspaper, TrendingUp, Zap, ShoppingCart } from "lucide-react";
 import type { DashboardMetrics, CubitTekScales, AISpecial } from "@shared/schema";
 import { AISpecialModal } from "@/components/AISpecialModal";
 import { CubitTekLogo } from "@/components/CubitTekLogo";
@@ -49,18 +49,6 @@ export default function Dashboard() {
     refetchSpecial();
   };
 
-  const posOrderMutation = useMutation({
-    mutationFn: async () => {
-      return await apiRequest("POST", "/api/pos/order", {});
-    },
-    onSuccess: () => {
-      toast({
-        title: "POS Order Sent",
-        description: "Order has been sent to the kitchen and logged to GraceChain!",
-      });
-    },
-  });
-
   const syncScalesMutation = useMutation({
     mutationFn: async () => {
       return await apiRequest("POST", "/api/scales/sync", {});
@@ -79,7 +67,7 @@ export default function Dashboard() {
   };
 
   const handlePOSOrder = () => {
-    posOrderMutation.mutate();
+    setLocation("/pos");
   };
 
   return (
@@ -349,6 +337,13 @@ export default function Dashboard() {
         {/* Bottom Navigation */}
         <div className="fixed bottom-0 left-0 right-0 h-16 bg-card border-t border-border flex items-center justify-center gap-3 px-6 z-40">
           <Button
+            onClick={() => setLocation("/pos")}
+            data-testid="button-nav-pos"
+          >
+            <ShoppingCart className="w-4 h-4 mr-2" />
+            POS System
+          </Button>
+          <Button
             variant="ghost"
             size="sm"
             onClick={() => setLocation("/inventory")}
@@ -364,10 +359,6 @@ export default function Dashboard() {
           <Button variant="ghost" size="sm" data-testid="button-nav-analytics">
             <Newspaper className="w-4 h-4 mr-2" />
             Analytics
-          </Button>
-          <Button variant="ghost" size="sm" data-testid="button-nav-settings">
-            <Zap className="w-4 h-4 mr-2" />
-            Settings
           </Button>
         </div>
       </main>

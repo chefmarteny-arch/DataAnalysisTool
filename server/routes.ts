@@ -279,14 +279,35 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // POS Order
   app.post("/api/pos/order", async (req, res) => {
     try {
+      const { items, subtotal, tax, total, paymentMethod } = req.body;
+      
+      // Update inventory for each item in the order
+      for (const orderItem of items) {
+        const inventoryItem = await storage.getInventoryItem(orderItem.id);
+        if (inventoryItem) {
+          await storage.updateInventoryItem(orderItem.id, {
+            onHand: inventoryItem.onHand - orderItem.quantity,
+            sold: inventoryItem.sold + orderItem.quantity,
+          });
+        }
+      }
+
       const ethical = ethicalCheck("pos_order");
       const entry = await storage.createGraceChainEntry({
         type: "pos_transaction",
-        data: JSON.stringify({ action: "order", timestamp: new Date().toISOString() }),
+        data: JSON.stringify({ 
+          action: "order", 
+          items,
+          subtotal,
+          tax,
+          total,
+          paymentMethod,
+          timestamp: new Date().toISOString() 
+        }),
         ethicalScore: ethical.score,
         scripture: ethical.scripture,
       });
-      res.json({ success: true, entry });
+      res.json({ success: true, entry, total });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

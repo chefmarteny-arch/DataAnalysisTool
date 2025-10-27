@@ -222,7 +222,22 @@ export class MemStorage implements IStorage {
 
   async createInventoryItem(item: InsertInventoryItem): Promise<InventoryItem> {
     const id = randomUUID();
-    const newItem: InventoryItem = { ...item, id };
+    const newItem: InventoryItem = { 
+      id,
+      name: item.name,
+      category: item.category,
+      quantity: item.quantity ?? 0,
+      unit: item.unit,
+      cost: item.cost ?? 0,
+      onHand: item.onHand ?? 0,
+      sold: item.sold ?? 0,
+      reorderPoint: item.reorderPoint ?? 0,
+      parLevel: item.parLevel ?? 0,
+      pricingUnit: item.pricingUnit ?? "each",
+      pricePerUnit: item.pricePerUnit ?? 0,
+      shelfLifeDays: item.shelfLifeDays,
+      acquired: item.acquired,
+    };
     this.inventory.set(id, newItem);
     return newItem;
   }
